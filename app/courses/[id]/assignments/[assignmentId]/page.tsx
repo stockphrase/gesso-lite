@@ -41,7 +41,7 @@ export default async function AssignmentDetailPage({
 
   const { data: assignment } = await supabase
     .from('assignments')
-    .select('id, title, description, stages')
+    .select('id, title, description, stages, closed, cutoff_date')
     .eq('id', assignmentId)
     .eq('course_id', courseId)
     .single()
@@ -65,6 +65,12 @@ export default async function AssignmentDetailPage({
   const isStaff = isInstructor || isTutor
 
   const stages = (assignment.stages ?? []) as Stage[]
+
+  const { data: acceptsRaw } = await supabase.rpc(
+    'assignment_accepts_submissions',
+    { check_assignment_id: assignmentId }
+  )
+  const acceptsSubmissions = !!acceptsRaw
 
   let submissions: Array<{
     id: number
@@ -160,6 +166,19 @@ export default async function AssignmentDetailPage({
           )}
         </div>
 
+        {!acceptsSubmissions && (
+          <div className="gl-banner" style={{ marginBottom: 16 }}>
+            <div style={{ flex: 1 }}>
+              <p className="gl-banner-title">Closed to submissions</p>
+              <p className="gl-banner-body" style={{ fontSize: 13 }}>
+                {isStaff
+                  ? 'Students can no longer submit or replace files. Existing submissions can still be viewed and returned.'
+                  : 'This assignment is no longer accepting submissions. If you need to submit late, contact your instructor.'}
+              </p>
+            </div>
+          </div>
+        )}
+
         {assignment.description && (
           <div className="gl-section">
             <p
@@ -206,6 +225,8 @@ export default async function AssignmentDetailPage({
         <SubmissionsClient
           courseId={courseId}
           assignmentId={assignmentId}
+          assignmentTitle={assignment.title}
+          acceptsSubmissions={acceptsSubmissions}
           stages={stages}
           submissions={submissions}
           roster={roster}

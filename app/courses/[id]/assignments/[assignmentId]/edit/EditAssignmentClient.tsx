@@ -29,6 +29,8 @@ export default function EditAssignmentClient({
   initialTitle,
   initialDescription,
   initialStages,
+  initialClosed,
+  initialCutoffDate,
 }: {
   courseId: number
   assignmentId: number
@@ -36,9 +38,13 @@ export default function EditAssignmentClient({
   initialTitle: string
   initialDescription: string
   initialStages: Stage[]
+  initialClosed: boolean
+  initialCutoffDate: string
 }) {
   const [title, setTitle] = useState(initialTitle)
   const [description, setDescription] = useState(initialDescription)
+  const [closed, setClosed] = useState(initialClosed)
+  const [cutoffDate, setCutoffDate] = useState(initialCutoffDate)
   const [stages, setStages] = useState<StageDraft[]>(
     initialStages.length > 0
       ? initialStages.map((s) => ({
@@ -88,6 +94,8 @@ export default function EditAssignmentClient({
     const formData = new FormData()
     formData.set('title', title)
     formData.set('description', description)
+    formData.set('closed', String(closed))
+    formData.set('cutoff_date', cutoffDate)
     for (const s of stages) {
       formData.append('stage_name', s.name)
       formData.append('stage_due_date', s.dueDate)
@@ -203,6 +211,44 @@ export default function EditAssignmentClient({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
+        </div>
+
+        <div style={{ marginBottom: 24 }}>
+          <p className="gl-label" style={{ marginBottom: 8 }}>
+            Submissions
+          </p>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: 14,
+              marginBottom: 12,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={closed}
+              onChange={(e) => setClosed(e.target.checked)}
+            />
+            Closed — students can no longer submit or replace files
+          </label>
+          <label htmlFor="cutoff_date" className="gl-label">
+            Automatic cutoff date (optional)
+          </label>
+          <input
+            id="cutoff_date"
+            type="date"
+            className="gl-input"
+            style={{ maxWidth: 200 }}
+            value={cutoffDate}
+            onChange={(e) => setCutoffDate(e.target.value)}
+          />
+          <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--gl-mute)' }}>
+            Submissions close at the end of this day (Eastern time). Leave
+            blank to keep the assignment open until you close it. Existing
+            submissions stay viewable and returnable.
+          </p>
         </div>
 
         <div style={{ marginBottom: 24 }}>

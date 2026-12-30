@@ -9,6 +9,8 @@ type Assignment = {
   id: number
   title: string
   stages: Stage[]
+  closed: boolean
+  cutoff_date: string | null
 }
 
 function formatDate(iso: string): string {
@@ -71,12 +73,27 @@ export default async function CourseHomePage({
 
   const { data: assignmentRows } = await supabase
     .from('assignments')
-    .select('id, title, stages')
+    .select('id, title, stages, closed, cutoff_date')
     .eq('course_id', courseId)
 
-  const assignments = ((assignmentRows ?? []) as Assignment[]).sort((a, b) =>
-    earliestUpcoming(a).localeCompare(earliestUpcoming(b))
+  const assignmentList = (assignmentRows ?? []) as Assignment[]
+  const acceptsById = new Map<number, boolean>()
+  await Promise.all(
+    assignmentList.map(async (a) => {
+      const { data } = await supabase.rpc('assignment_accepts_submissions', {
+        check_assignment_id: a.id,
+      })
+      acceptsById.set(a.id, !!data)
+    })
   )
+
+  // Open assignments first (next due at the top); closed ones sink to the end.
+  const assignments = assignmentList.sort((a, b) => {
+    const ac = acceptsById.get(a.id) ? 0 : 1
+    const bc = acceptsById.get(b.id) ? 0 : 1
+    if (ac !== bc) return ac - bc
+    return earliestUpcoming(a).localeCompare(earliestUpcoming(b))
+  })
 
   const { data: readingRows } = await supabase
     .from('reading_files')
@@ -165,7 +182,8 @@ export default async function CourseHomePage({
           ) : (
             assignments.map((a) => {
               const next = nextUpcomingStage(a)
-              const isComplete = !next
+              const isClosed = !acceptsById.get(a.id)
+              const isComplete = !next || isClosed
               return (
                 <Link
                   key={a.id}
@@ -178,9 +196,11 @@ export default async function CourseHomePage({
                 >
                   <span style={{ fontSize: 16 }}>{a.title}</span>
                   <span className="gl-assignment-meta">
-                    {next
-                      ? `${next.name} due ${formatDate(next.due_date)}`
-                      : 'All stages complete'}
+                    {isClosed
+                      ? 'Closed'
+                      : next
+                        ? `${next.name} due ${formatDate(next.due_date)}`
+                        : 'All stages complete'}
                   </span>
                 </Link>
               )

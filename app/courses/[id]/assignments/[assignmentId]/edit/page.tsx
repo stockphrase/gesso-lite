@@ -30,7 +30,7 @@ export default async function EditAssignmentPage({
 
   const { data: assignment } = await supabase
     .from('assignments')
-    .select('id, title, description, stages')
+    .select('id, title, description, stages, closed, cutoff_date')
     .eq('id', assignmentId)
     .eq('course_id', courseId)
     .single()
@@ -55,6 +55,8 @@ export default async function EditAssignmentPage({
           initialTitle={assignment.title}
           initialDescription={assignment.description ?? ''}
           initialStages={stages}
+          initialClosed={assignment.closed}
+          initialCutoffDate={assignment.cutoff_date ?? ''}
         />
         <GlobalFooter signedInAs={profile?.email ?? null} />
       </div>

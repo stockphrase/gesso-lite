@@ -1,16 +1,10 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { sanitizeFilename } from '@/lib/filenames'
 import JSZip from 'jszip'
 
 const MAX_BYTES_PER_FILE = 50 * 1024 * 1024
 const MAX_ZIP_BYTES = 500 * 1024 * 1024
-
-function safeFilename(name: string): string {
-  return name
-    .replace(/[\/\\\x00-\x1f]/g, '_')
-    .replace(/^\.+/, '')
-    .slice(0, 200)
-}
 
 function basename(path: string): string {
   const slash = path.lastIndexOf('/')
@@ -36,7 +30,7 @@ async function saveOneReading(
   rawName: string,
   bytes: Uint8Array
 ): Promise<{ ok: boolean; skip?: SkipEntry; saved?: { filename: string } }> {
-  const filename = safeFilename(rawName)
+  const filename = sanitizeFilename(rawName)
   if (!isPdf(filename)) {
     return { ok: false, skip: { filename, reason: 'not-pdf' } }
   }

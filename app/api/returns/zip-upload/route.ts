@@ -1,17 +1,11 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { sanitizeFilename } from '@/lib/filenames'
 import JSZip from 'jszip'
 
 const ALLOWED_EXTENSIONS = ['.doc', '.docx', '.odt']
 const MAX_BYTES_PER_FILE = 10 * 1024 * 1024
 const MAX_ZIP_BYTES = 200 * 1024 * 1024
-
-function safeFilename(name: string): string {
-  return name
-    .replace(/[\/\\\x00-\x1f]/g, '_')
-    .replace(/^\.+/, '')
-    .slice(0, 200)
-}
 
 function hasAllowedExtension(name: string): boolean {
   const lower = name.toLowerCase()
@@ -63,32 +57,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Not signed in.' }, { status: 401 })
   }
 
-  let formData: FormData
+  let body: { assignment_id?: unknown; stage_name?: unknown; zip_path?: unknown }
   try {
-    formData = await request.formData()
+    body = await request.json()
   } catch {
-    return NextResponse.json({ error: 'Invalid form data.' }, { status: 400 })
+    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 })
   }
 
-  const assignmentId = parseInt(
-    String(formData.get('assignment_id') ?? ''),
-    10
-  )
-  const stageName = String(formData.get('stage_name') ?? '').trim()
-  const file = formData.get('file')
+  const assignmentId = Number(body.assignment_id)
+  const stageName = String(body.stage_name ?? '').trim()
+  const zipPath = typeof body.zip_path === 'string' ? body.zip_path : ''
 
-  if (!Number.isFinite(assignmentId) || !stageName) {
+  if (!Number.isInteger(assignmentId) || !stageName || !zipPath) {
     return NextResponse.json(
-      { error: 'assignment_id and stage_name required.' },
-      { status: 400 }
-    )
-  }
-  if (!(file instanceof File)) {
-    return NextResponse.json({ error: 'Zip file required.' }, { status: 400 })
-  }
-  if (file.size > MAX_ZIP_BYTES) {
-    return NextResponse.json(
-      { error: `Zip is too large. Max ${MAX_ZIP_BYTES / 1024 / 1024} MB.` },
+      { error: 'assignment_id, stage_name and zip_path required.' },
       { status: 400 }
     )
   }
@@ -110,6 +92,19 @@ export async function POST(request: Request) {
   )
   if (!isInstructor) {
     return NextResponse.json({ error: 'Not authorized.' }, { status: 403 })
+  }
+
+  // The zip was uploaded by the browser to the zip-staging bucket at
+  // {course_id}/{user_id}/{file}.zip. Reject any path that isn't exactly that
+  // for this caller and this assignment's course.
+  const pathParts = zipPath.split('/')
+  if (
+    pathParts.length !== 3 ||
+    pathParts[0] !== String(assignment.course_id) ||
+    pathParts[1] !== user.id ||
+    !pathParts[2].toLowerCase().endsWith('.zip')
+  ) {
+    return NextResponse.json({ error: 'Invalid zip path.' }, { status: 400 })
   }
 
   type Stage = { name: string; due_date: string | null }
@@ -154,11 +149,33 @@ export async function POST(request: Request) {
     (existingSubs ?? []).map((s) => [s.user_id, s] as const)
   )
 
+  const { data: staged, error: downloadError } = await supabase.storage
+    .from('zip-staging')
+    .download(zipPath)
+  if (downloadError || !staged) {
+    return NextResponse.json(
+      { error: 'Could not find the uploaded zip. Please try again.' },
+      { status: 400 }
+    )
+  }
+
+  // From here on the staged zip must be removed on every exit.
+  const cleanup = () => supabase.storage.from('zip-staging').remove([zipPath])
+
+  if (staged.size > MAX_ZIP_BYTES) {
+    await cleanup()
+    return NextResponse.json(
+      { error: `Zip is too large. Max ${MAX_ZIP_BYTES / 1024 / 1024} MB.` },
+      { status: 400 }
+    )
+  }
+
   let zip: JSZip
   try {
-    const buf = new Uint8Array(await file.arrayBuffer())
+    const buf = new Uint8Array(await staged.arrayBuffer())
     zip = await JSZip.loadAsync(buf)
   } catch {
+    await cleanup()
     return NextResponse.json({ error: 'Could not read zip.' }, { status: 400 })
   }
 
@@ -204,7 +221,7 @@ export async function POST(request: Request) {
       continue
     }
 
-    const safeName = safeFilename(name)
+    const safeName = sanitizeFilename(name)
     const contentType = contentTypeFor(safeName)
     const storagePath =
       `returns/${assignment.course_id}/${assignmentId}/${stageName}/${profile.id}/${safeName}`
@@ -247,6 +264,8 @@ export async function POST(request: Request) {
 
     succeeded.push({ user_id: profile.id, filename: safeName })
   }
+
+  await cleanup()
 
   await supabase.rpc('log_action', {
     p_action: 'submission.returned',

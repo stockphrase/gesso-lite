@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import FilePicker from '@/app/_components/FilePicker'
+import { createClient } from '@/lib/supabase/client'
 
 type Stage = { name: string; due_date: string | null }
 
@@ -60,6 +61,8 @@ function validateFile(f: File): string | null {
 export default function SubmissionsClient({
   courseId,
   assignmentId,
+  assignmentTitle,
+  acceptsSubmissions,
   stages,
   submissions,
   roster,
@@ -69,6 +72,8 @@ export default function SubmissionsClient({
 }: {
   courseId: number
   assignmentId: number
+  assignmentTitle: string
+  acceptsSubmissions: boolean
   stages: Stage[]
   submissions: Submission[]
   roster: RosterMember[]
@@ -92,6 +97,8 @@ export default function SubmissionsClient({
     <StudentSubmissionsView
       courseId={courseId}
       assignmentId={assignmentId}
+      assignmentTitle={assignmentTitle}
+      acceptsSubmissions={acceptsSubmissions}
       stages={stages}
       submissions={submissions}
       currentUserId={currentUserId}
@@ -106,11 +113,15 @@ export default function SubmissionsClient({
 function StudentSubmissionsView({
   courseId,
   assignmentId,
+  assignmentTitle,
+  acceptsSubmissions,
   stages,
   submissions,
 }: {
   courseId: number
   assignmentId: number
+  assignmentTitle: string
+  acceptsSubmissions: boolean
   stages: Stage[]
   submissions: Submission[]
   currentUserId: string
@@ -128,6 +139,8 @@ function StudentSubmissionsView({
             key={stage.name}
             courseId={courseId}
             assignmentId={assignmentId}
+            assignmentTitle={assignmentTitle}
+            acceptsSubmissions={acceptsSubmissions}
             stage={stage}
             existing={submissionByStage.get(stage.name) ?? null}
           />
@@ -140,11 +153,15 @@ function StudentSubmissionsView({
 function StudentStageBlock({
   courseId,
   assignmentId,
+  assignmentTitle,
+  acceptsSubmissions,
   stage,
   existing,
 }: {
   courseId: number
   assignmentId: number
+  assignmentTitle: string
+  acceptsSubmissions: boolean
   stage: Stage
   existing: Submission | null
 }) {
@@ -166,6 +183,13 @@ function StudentStageBlock({
     const v = validateFile(file)
     if (v) {
       setError(v)
+      return
+    }
+    if (
+      !confirm(
+        `Submit "${file.name}" to ${assignmentTitle} — ${stage.name}?`
+      )
+    ) {
       return
     }
 
@@ -210,7 +234,12 @@ function StudentStageBlock({
       >
         <p style={{ margin: 0, fontSize: 16 }}>{stage.name}</p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          {isLate && <span className="gl-pending-tag">Late</span>}
+          {!acceptsSubmissions && (
+            <span className="gl-pending-tag">Closed</span>
+          )}
+          {acceptsSubmissions && isLate && (
+            <span className="gl-pending-tag">Late</span>
+          )}
           <p
             style={{
               margin: 0,
@@ -257,13 +286,15 @@ function StudentStageBlock({
             >
               {existing.filename}
             </p>
-            <button
-              type="button"
-              className="gl-btn-ghost"
-              onClick={() => setShowReplace(true)}
-            >
-              Replace file
-            </button>
+            {acceptsSubmissions && (
+              <button
+                type="button"
+                className="gl-btn-ghost"
+                onClick={() => setShowReplace(true)}
+              >
+                Replace file
+              </button>
+            )}
           </div>
 
           {existing.returned_filename ? (
@@ -326,6 +357,10 @@ function StudentStageBlock({
             </p>
           )}
         </>
+      ) : !acceptsSubmissions ? (
+        <p style={{ margin: 0, fontSize: 13, color: 'var(--gl-mute)' }}>
+          This assignment is closed, so uploads are unavailable.
+        </p>
       ) : (
         <form onSubmit={handleSubmit}>
           <div
@@ -445,6 +480,7 @@ type SkipEntry = {
 }
 
 function StaffStageBlock({
+  courseId,
   assignmentId,
   stage,
   submissions,
@@ -492,6 +528,8 @@ function StaffStageBlock({
     }
   }
 
+  const [bulkPhase, setBulkPhase] = useState<'uploading' | 'distributing'>('uploading')
+
   function handleBulkUpload(e: React.FormEvent) {
     e.preventDefault()
     setBulkError(null)
@@ -505,15 +543,37 @@ function StaffStageBlock({
       return
     }
 
-    const fd = new FormData()
-    fd.set('assignment_id', String(assignmentId))
-    fd.set('stage_name', stage.name)
-    fd.set('file', bulkFile)
-
     startTransition(async () => {
+      // Upload straight to Storage (Vercel caps request bodies at 4.5 MB),
+      // then tell the route where to find the zip.
+      const supabase = createClient()
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (!user) {
+        setBulkError('Not signed in.')
+        return
+      }
+      setBulkPhase('uploading')
+      const stagedName = `${Date.now()}.zip`
+      const zipPath = `${courseId}/${user.id}/${stagedName}`
+      const { error: stageError } = await supabase.storage
+        .from('zip-staging')
+        .upload(zipPath, bulkFile, { contentType: 'application/zip' })
+      if (stageError) {
+        setBulkError(`Upload failed: ${stageError.message}`)
+        return
+      }
+
+      setBulkPhase('distributing')
       const res = await fetch('/api/returns/zip-upload', {
         method: 'POST',
-        body: fd,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assignment_id: assignmentId,
+          stage_name: stage.name,
+          zip_path: zipPath,
+        }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -694,7 +754,11 @@ function StaffStageBlock({
                 className="gl-btn"
                 style={{ width: 'auto', padding: '8px 14px', flexShrink: 0 }}
               >
-                {pending ? 'Distributing…' : 'Distribute returns'}
+                {pending
+                  ? bulkPhase === 'uploading'
+                    ? 'Uploading…'
+                    : 'Distributing…'
+                  : 'Distribute returns'}
               </button>
             </div>
             {bulkError && (

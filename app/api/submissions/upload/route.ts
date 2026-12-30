@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { checkFilename } from '@/lib/filenames'
 
 const ALLOWED_MIME = new Set([
   'application/msword',
@@ -8,14 +9,6 @@ const ALLOWED_MIME = new Set([
 ])
 const ALLOWED_EXTENSIONS = ['.doc', '.docx', '.odt']
 const MAX_BYTES = 10 * 1024 * 1024
-
-function safeFilename(name: string): string {
-  // Remove path separators, control characters, and other surprises.
-  return name
-    .replace(/[\/\\\x00-\x1f]/g, '_')
-    .replace(/^\.+/, '')
-    .slice(0, 200)
-}
 
 function hasAllowedExtension(name: string): boolean {
   const lower = name.toLowerCase()
@@ -108,7 +101,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Unknown stage.' }, { status: 400 })
   }
 
-  const filename = safeFilename(file.name)
+  const { data: accepts } = await supabase.rpc(
+    'assignment_accepts_submissions',
+    { check_assignment_id: assignmentId }
+  )
+  if (!accepts) {
+    return NextResponse.json(
+      { error: 'This assignment is closed to submissions.' },
+      { status: 403 }
+    )
+  }
+
+  const nameCheck = checkFilename(file.name)
+  if (!nameCheck.ok) {
+    return NextResponse.json({ error: nameCheck.error }, { status: 400 })
+  }
+  const filename = nameCheck.filename
   const storagePath =
     `submissions/${courseId}/${assignmentId}/${stageName}/${user.id}/${filename}`
 

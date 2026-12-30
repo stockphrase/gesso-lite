@@ -15,6 +15,13 @@ export async function updateAssignment(
 
   if (!title) return { error: 'Title is required.' }
 
+  const closed = formData.get('closed') === 'true'
+  const cutoffRaw = String(formData.get('cutoff_date') ?? '').trim()
+  if (cutoffRaw && !/^\d{4}-\d{2}-\d{2}$/.test(cutoffRaw)) {
+    return { error: 'Cutoff date is not a valid date.' }
+  }
+  const cutoff_date = cutoffRaw || null
+
   const names = formData.getAll('stage_name').map((v) => String(v).trim())
   const dates = formData.getAll('stage_due_date').map((v) => String(v).trim())
   const oldNames = formData.getAll('stage_old_name').map((v) => String(v).trim())
@@ -113,6 +120,8 @@ export async function updateAssignment(
       title,
       description,
       stages: newStages,
+      closed,
+      cutoff_date,
     })
     .eq('id', assignmentId)
 
@@ -128,6 +137,8 @@ export async function updateAssignment(
       title,
       stage_count: newStages.length,
       renames: renames.length,
+      closed,
+      cutoff_date,
     },
   })
 
